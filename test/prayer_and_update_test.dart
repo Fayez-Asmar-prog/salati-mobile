@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salati_app/main.dart';
 import 'package:salati_app/notification_service.dart';
 
@@ -70,6 +72,62 @@ void main() {
       expect(isNewerVersion('v1.2.0', '1.1.0'), isTrue);
       expect(isNewerVersion('1.2.0', '1.2.0'), isFalse);
       expect(isNewerVersion('1.1.0', '1.2.0'), isFalse);
+    });
+  });
+
+  group('SettingsScreen auto-save & close resilience', () {
+    testWidgets('auto-saves changes immediately and returns updated settings on back', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final initial = AppSettingsData(
+        autoLocation: false,
+        vibration: true,
+        reminderMinutes: 10,
+      );
+      AppSettingsData? liveUpdated;
+      AppSettingsData? poppedResult;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () async {
+                  poppedResult = await Navigator.push<AppSettingsData>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => SettingsScreen(
+                        initialSettings: initial,
+                        onSettingsChanged: (s) => liveUpdated = s,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // التعديل على مفتاح الاهتزاز يتحقق من الحفظ الفوري
+      final vibrationTile = find.widgetWithText(SwitchListTile, 'الاهتزاز مع الأذان');
+      await tester.scrollUntilVisible(vibrationTile, 200);
+      await tester.tap(vibrationTile);
+      await tester.pumpAndSettle();
+
+      final savedBeforeBack = await AppSettingsData.loadFromPrefs();
+      expect(savedBeforeBack.vibration, isFalse);
+      expect(liveUpdated?.vibration, isFalse);
+
+      // الضغط على سهم الرجوع بالأعلى يجب ألا يتعطل حتى مع AudioPlayer ويعيد الإعدادات المحدثة
+      await tester.tap(find.byIcon(Icons.arrow_forward_ios));
+      await tester.pumpAndSettle();
+
+      expect(poppedResult, isNotNull);
+      expect(poppedResult!.vibration, isFalse);
     });
   });
 }

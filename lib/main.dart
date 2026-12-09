@@ -1691,25 +1691,55 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
                             size: 26,
                           ),
                           onPressed: () async {
+                            final previousAutoLoc = settings.autoLocation;
+                            final previousLat = settings.savedLat;
+                            final previousLng = settings.savedLng;
+                            final previousMethod = settings.selectedMethod;
+
                             final updated =
                                 await Navigator.push<AppSettingsData>(
                                   context,
                                   MaterialPageRoute(
                                     builder: (context) => SettingsScreen(
                                       initialSettings: settings,
+                                      onSettingsChanged: (liveSettings) {
+                                        if (!mounted) return;
+                                        setState(() {
+                                          settings = AppSettingsData.fromJson(
+                                            liveSettings.toJson(),
+                                          );
+                                        });
+                                        _scheduleUpcomingNotifications();
+                                      },
                                     ),
                                   ),
                                 );
-                            if (updated != null) {
-                              setState(() {
-                                settings = updated;
-                              });
-                              await settings.saveToPrefs();
-                              _scheduleUpcomingNotifications();
+
+                            // حتى لو أُغلقت شاشة الإعدادات بأي طريقة، نعيد تحميل الإعدادات المحفوظة ونطبّقها فوراً
+                            final effectiveSettings =
+                                updated ?? await AppSettingsData.loadFromPrefs();
+                            if (!mounted) return;
+
+                            setState(() {
+                              settings = AppSettingsData.fromJson(
+                                effectiveSettings.toJson(),
+                              );
+                            });
+                            await settings.saveToPrefs();
+                            _scheduleUpcomingNotifications();
+
+                            final needsApiSync =
+                                (settings.savedLat - previousLat).abs() > 0.001 ||
+                                (settings.savedLng - previousLng).abs() > 0.001 ||
+                                settings.selectedMethod != previousMethod ||
+                                !_usingOfficialApiTimes;
+
+                            if (needsApiSync) {
                               await _syncTimingsAndSchedule(forceNetwork: true);
-                              if (settings.autoLocation) {
-                                await _refreshGpsLocationSilently();
-                              }
+                            }
+                            if (settings.autoLocation &&
+                                (!previousAutoLoc || needsApiSync)) {
+                              await _refreshGpsLocationSilently();
                             }
                           },
                         ),
@@ -2012,7 +2042,12 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
 // ================= شاشة الإعدادات الشاملة مع مشغل الصوت =================
 class SettingsScreen extends StatefulWidget {
   final AppSettingsData initialSettings;
-  const SettingsScreen({super.key, required this.initialSettings});
+  final ValueChanged<AppSettingsData>? onSettingsChanged;
+  const SettingsScreen({
+    super.key,
+    required this.initialSettings,
+    this.onSettingsChanged,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -2024,6 +2059,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isPlayingPreview = false;
   bool _isCheckingUpdate = false;
   bool _isUpdatingLocation = false;
+  bool _isClosing = false;
 
   final List<String> _methods = [
     'تلقائي (مستحسن - حسب الدولة والموقع)',
@@ -2101,8 +2137,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
-    _audioPlayer.dispose();
+    try {
+      _audioPlayer.dispose();
+    } catch (_) {}
     super.dispose();
+  }
+
+  /// دالة حفظ موحدة فورية في SharedPreferences وإشعار الشاشة الرئيسية
+  Future<void> _saveSettingsNow() async {
+    try {
+      await settings.saveToPrefs();
+    } catch (e) {
+      debugPrint('Auto-save error: $e');
+    }
+    try {
+      widget.onSettingsChanged?.call(settings);
+    } catch (_) {}
+  }
+
+  /// تطبيق أي تعديل على الإعدادات مع الحفظ التلقائي الفوري
+  void _updateAndSave(VoidCallback mutate) {
+    if (mounted) {
+      setState(mutate);
+    } else {
+      mutate();
+    }
+    unawaited(_saveSettingsNow());
+  }
+
+  void _stopPreviewSafely() {
+    try {
+      unawaited(_audioPlayer.stop());
+    } catch (_) {}
   }
 
   Future<void> _refreshGpsInSettings() async {
@@ -2151,8 +2217,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           settings.savedLng = pos.longitude;
           settings.locationLabel = label;
         });
+      } else {
+        settings.savedLat = pos.latitude;
+        settings.savedLng = pos.longitude;
+        settings.locationLabel = label;
       }
-      await settings.saveToPrefs();
+      await _saveSettingsNow();
       messenger.showSnackBar(
         SnackBar(
           content: Text('✅ تم تحديث موقعك بدقة: $label'),
@@ -2259,6 +2329,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: () async {
                 Navigator.pop(ctx);
                 await NotificationService().requestDndPermission();
+                await _saveSettingsNow();
               },
             ),
           ],
@@ -2519,6 +2590,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: () async {
                 Navigator.pop(ctx);
                 await openAppSettings();
+                await _saveSettingsNow();
               },
             ),
           ],
@@ -2555,9 +2627,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-    void _showAdjustmentInputDialog(String prayerName, int currentValue) {
+  void _showAdjustmentInputDialog(String prayerName, int currentValue) {
     final controller = TextEditingController(text: currentValue.toString());
-    showDialog(
+    bool cancelled = false;
+
+    void applyFromText(String rawText) {
+      final parsed = int.tryParse(rawText.trim());
+      if (parsed != null) {
+        _updateAndSave(() {
+          settings.prayerAdjustments[prayerName] = parsed;
+        });
+      }
+    }
+
+    showDialog<void>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
@@ -2593,6 +2676,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   controller: controller,
                   keyboardType: const TextInputType.numberWithOptions(signed: true),
                   textAlign: TextAlign.center,
+                  onChanged: applyFromText,
+                  onSubmitted: (val) {
+                    applyFromText(val);
+                    Navigator.pop(ctx);
+                  },
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 22,
@@ -2617,7 +2705,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'خيارات سريعة بضغطة واحدة:',
+                  'خيارات سريعة بضغطة واحدة (تُحفظ تلقائياً):',
                   style: TextStyle(color: Colors.white60, fontSize: 12),
                 ),
                 const SizedBox(height: 8),
@@ -2630,6 +2718,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       borderRadius: BorderRadius.circular(8),
                       onTap: () {
                         controller.text = val.toString();
+                        _updateAndSave(() {
+                          settings.prayerAdjustments[prayerName] = val;
+                        });
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -2651,7 +2742,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () {
+                cancelled = true;
+                _updateAndSave(() {
+                  settings.prayerAdjustments[prayerName] = currentValue;
+                });
+                Navigator.pop(ctx);
+              },
               child: const Text('إلغاء', style: TextStyle(color: Colors.white70)),
             ),
             ElevatedButton(
@@ -2662,10 +2759,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               onPressed: () {
                 final entered = int.tryParse(controller.text.trim()) ?? currentValue;
-                setState(() {
+                _updateAndSave(() {
                   settings.prayerAdjustments[prayerName] = entered;
                 });
-                settings.saveToPrefs();
                 Navigator.pop(ctx);
               },
               child: const Text('حفظ التعديل ✅'),
@@ -2673,17 +2769,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       ),
-    );
+    ).then((_) {
+      if (!cancelled) {
+        applyFromText(controller.text);
+      }
+      unawaited(_saveSettingsNow());
+      controller.dispose();
+    });
   }
 
-Widget _buildGlassCard({required List<Widget> children}) {
+  Widget _buildGlassCard({required List<Widget> children}) {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF091426).withValues(alpha: 0.70),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
       ),
-      child: Column(children: children),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: children),
+      ),
     );
   }
 
@@ -2717,16 +2824,20 @@ Widget _buildGlassCard({required List<Widget> children}) {
   }
 
   Future<void> _saveAndClose() async {
-    await _audioPlayer.stop();
-    await settings.saveToPrefs();
+    if (_isClosing) return;
+    _isClosing = true;
+    try {
+      await _audioPlayer.stop().timeout(const Duration(milliseconds: 500));
+    } catch (_) {}
+    await _saveSettingsNow();
     if (mounted) {
-      Navigator.pop(context, settings);
+      Navigator.of(context).pop<AppSettingsData>(settings);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
+    return PopScope<AppSettingsData>(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) {
@@ -2801,7 +2912,18 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                 : 'اختر مدينتك يدوياً من القائمة أدناه',
                             value: settings.autoLocation,
                             onChanged: (val) {
-                              setState(() => settings.autoLocation = val);
+                              _updateAndSave(() {
+                                settings.autoLocation = val;
+                                if (!val &&
+                                    !kPresetCities.any((c) => c.name == settings.locationLabel)) {
+                                  final stripped = settings.locationLabel.replaceAll(' (GPS)', '');
+                                  final matched = kPresetCities.where((c) => c.name == stripped);
+                                  final targetCity = matched.isNotEmpty ? matched.first : kPresetCities.first;
+                                  settings.savedLat = targetCity.lat;
+                                  settings.savedLng = targetCity.lng;
+                                  settings.locationLabel = targetCity.name;
+                                }
+                              });
                               if (val) {
                                 _refreshGpsInSettings();
                               }
@@ -2873,7 +2995,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                     onChanged: (val) {
                                       if (val != null) {
                                         final chosen = kPresetCities.firstWhere((c) => c.name == val);
-                                        setState(() {
+                                        _updateAndSave(() {
                                           settings.savedLat = chosen.lat;
                                           settings.savedLng = chosen.lng;
                                           settings.locationLabel = chosen.name;
@@ -2937,7 +3059,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                       ],
                                       onChanged: (val) {
                                         if (val != null) {
-                                          setState(() => settings.selectedMethod = val);
+                                          _updateAndSave(() => settings.selectedMethod = val);
                                         }
                                       },
                                     ),
@@ -2962,7 +3084,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                             subtitle: 'تشغيل نظام الأذان الموحد عند دخول وقت الصلاة',
                             value: settings.athanSound,
                             onChanged: (val) =>
-                                setState(() => settings.athanSound = val),
+                                _updateAndSave(() => settings.athanSound = val),
                           ),
                           const Divider(color: Colors.white10, height: 1),
                           _buildCustomSwitch(
@@ -2970,7 +3092,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                             subtitle: 'اهتزاز الجهاز عند دخول وقت الصلاة',
                             value: settings.vibration,
                             onChanged: (val) =>
-                                setState(() => settings.vibration = val),
+                                _updateAndSave(() => settings.vibration = val),
                           ),
                           const Divider(color: Colors.white10, height: 1),
                           Padding(
@@ -3019,7 +3141,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                         ),
                                         onPressed: () {
                                           if (settings.reminderMinutes > 0) {
-                                            setState(
+                                            _updateAndSave(
                                               () => settings.reminderMinutes--,
                                             );
                                           }
@@ -3043,7 +3165,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                         ),
                                         onPressed: () {
                                           if (settings.reminderMinutes < 20) {
-                                            setState(
+                                            _updateAndSave(
                                               () => settings.reminderMinutes++,
                                             );
                                           }
@@ -3084,8 +3206,8 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                             style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold),
                                           ),
                                           onPressed: () {
-                                            _audioPlayer.stop();
-                                            setState(() {
+                                            _stopPreviewSafely();
+                                            _updateAndSave(() {
                                               settings.athanMode = quickMode;
                                               for (final p in ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء']) {
                                                 settings.prayerModes[p] = quickMode;
@@ -3143,8 +3265,8 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                                   ],
                                                   onChanged: (val) {
                                                     if (val != null) {
-                                                      _audioPlayer.stop();
-                                                      setState(() {
+                                                      _stopPreviewSafely();
+                                                      _updateAndSave(() {
                                                         settings.prayerModes[pName] = val;
                                                         _isPlayingPreview = false;
                                                         _previewingPrayer = null;
@@ -3186,9 +3308,12 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                                     ],
                                                     onChanged: (val) {
                                                       if (val != null) {
-                                                        _audioPlayer.stop();
-                                                        setState(() {
+                                                        _stopPreviewSafely();
+                                                        _updateAndSave(() {
                                                           settings.prayerVoices[pName] = val;
+                                                          if (pName != 'الفجر') {
+                                                            settings.selectedAthanVoice = val;
+                                                          }
                                                           _isPlayingPreview = false;
                                                           _previewingPrayer = null;
                                                         });
@@ -3221,9 +3346,12 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                                     activeColor: Colors.amberAccent,
                                                     inactiveColor: Colors.white24,
                                                     onChanged: (val) {
-                                                      setState(() {
+                                                      _updateAndSave(() {
                                                         settings.prayerVolumes[pName] = val.round();
                                                       });
+                                                    },
+                                                    onChangeEnd: (_) {
+                                                      unawaited(_saveSettingsNow());
                                                     },
                                                   ),
                                                 ),
@@ -3281,7 +3409,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                   _showDndPermissionDialog();
                                 }
                               }
-                              setState(() => settings.autoSilentEnabled = val);
+                              _updateAndSave(() => settings.autoSilentEnabled = val);
                             },
                           ),
                           if (settings.autoSilentEnabled) ...[
@@ -3318,7 +3446,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                         ],
                                         onChanged: (val) {
                                           if (val != null) {
-                                            setState(() => settings.autoSilentDuration = val);
+                                            _updateAndSave(() => settings.autoSilentDuration = val);
                                           }
                                         },
                                       ),
@@ -3396,7 +3524,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                             title: 'تفعيل مؤقت وتنبيه وقت الإقامة',
                             subtitle: 'بدء مؤقت بعد الأذان وتنبيهك عند حان موعد إقامة الصلاة',
                             value: settings.iqamaEnabled,
-                            onChanged: (val) => setState(() => settings.iqamaEnabled = val),
+                            onChanged: (val) => _updateAndSave(() => settings.iqamaEnabled = val),
                           ),
                           if (settings.iqamaEnabled) ...[
                             const Divider(color: Colors.white10, height: 1),
@@ -3445,7 +3573,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                             onPressed: () {
                                               final cur = settings.prayerIqamaMinutes[pName] ?? 20;
                                               if (cur > 1) {
-                                                setState(() {
+                                                _updateAndSave(() {
                                                   settings.prayerIqamaMinutes[pName] = cur - 1;
                                                 });
                                               }
@@ -3464,7 +3592,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                             onPressed: () {
                                               final cur = settings.prayerIqamaMinutes[pName] ?? 20;
                                               if (cur < 30) {
-                                                setState(() {
+                                                _updateAndSave(() {
                                                   settings.prayerIqamaMinutes[pName] = cur + 1;
                                                 });
                                               }
@@ -3518,7 +3646,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                           _buildCustomSwitch(
                             title: 'إشعار علوي منبثق (Heads-up)',
                             value: settings.headsUpNotification,
-                            onChanged: (val) => setState(
+                            onChanged: (val) => _updateAndSave(
                               () => settings.headsUpNotification = val,
                             ),
                           ),
@@ -3527,7 +3655,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                             title: 'إيقاف الأذان بأزرار الصوت',
                             subtitle: 'الضغط على زر رفع أو خفض الصوت يوقف الأذان فوراً',
                             value: settings.stopWithVolumeButtons,
-                            onChanged: (val) => setState(
+                            onChanged: (val) => _updateAndSave(
                               () => settings.stopWithVolumeButtons = val,
                             ),
                           ),
@@ -3537,7 +3665,7 @@ Widget _buildGlassCard({required List<Widget> children}) {
                             subtitle: 'هز الهاتف برفق لكتم وإيقاف صوت الأذان',
                             value: settings.stopWithShake,
                             onChanged: (val) =>
-                                setState(() => settings.stopWithShake = val),
+                                _updateAndSave(() => settings.stopWithShake = val),
                           ),
                         ],
                       ),
@@ -3620,10 +3748,9 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                         icon: const Icon(Icons.remove_circle_outline, color: Colors.white70, size: 22),
                                         onPressed: () {
-                                          setState(() {
+                                          _updateAndSave(() {
                                             settings.prayerAdjustments[entry.key] = entry.value - 1;
                                           });
-                                          settings.saveToPrefs();
                                         },
                                       ),
                                       IconButton(
@@ -3632,10 +3759,9 @@ Widget _buildGlassCard({required List<Widget> children}) {
                                         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                         icon: const Icon(Icons.add_circle_outline, color: Colors.greenAccent, size: 22),
                                         onPressed: () {
-                                          setState(() {
+                                          _updateAndSave(() {
                                             settings.prayerAdjustments[entry.key] = entry.value + 1;
                                           });
-                                          settings.saveToPrefs();
                                         },
                                       ),
                                     ],
