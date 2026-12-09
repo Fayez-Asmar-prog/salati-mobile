@@ -209,11 +209,63 @@ Future<void> checkAppUpdate({bool isManual = false, BuildContext? context}) asyn
                   icon: const Icon(Icons.download, size: 18),
                   label: const Text("تحديث الآن"),
                   onPressed: () async {
-                    final uri = Uri.parse(downloadUrl);
-                    if (await canLaunchUrl(uri)) {
-                      await launchUrl(
+                    final messenger =
+                        ScaffoldMessenger.maybeOf(ctx) ??
+                        ScaffoldMessenger.maybeOf(activeContext);
+                    try {
+                      final uri = Uri.parse(downloadUrl);
+                      final launched = await launchUrl(
                         uri,
                         mode: LaunchMode.externalApplication,
+                      );
+                      if (!launched) {
+                        messenger?.showSnackBar(
+                          SnackBar(
+                            content: const Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.error_outline, color: Colors.orangeAccent),
+                                  SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'تعذر فتح رابط التحميل تلقائياً. يرجى المحاولة عبر المتصفح.',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            backgroundColor: const Color(0xFF3E1A1A),
+                            behavior: SnackBarBehavior.floating,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (_) {
+                      messenger?.showSnackBar(
+                        SnackBar(
+                          content: const Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Row(
+                              children: [
+                                Icon(Icons.error_outline, color: Colors.redAccent),
+                                SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'تعذر فتح رابط التحديث. تأكد من وجود متصفح على الهاتف.',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          backgroundColor: const Color(0xFF3E1A1A),
+                          behavior: SnackBarBehavior.floating,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
                       );
                     }
                   },

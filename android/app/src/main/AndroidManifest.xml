@@ -61,7 +61,7 @@
         <!-- شاشة تنبيه الأذان الحية: تضيء الشاشة وتظهر فوق قفل الشاشة فور دخول الوقت -->
         <activity
             android:name=".AthanAlertActivity"
-            android:exported="true"
+            android:exported="false"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:showOnLockScreen="true"
@@ -74,14 +74,14 @@
         <service
             android:name=".AthanService"
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
         <!-- مستقبل المنبه لتشغيل خدمة الأذان وإيقاظ الهاتف ومؤقت الإقامة والوضع الصامت -->
         <receiver
             android:name=".AthanAlarmReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.example.salati_app.ACTION_PRAYER_ATHAN" />
                 <action android:name="com.example.salati_app.ACTION_STOP_ATHAN" />
@@ -123,6 +123,10 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 </manifest>
