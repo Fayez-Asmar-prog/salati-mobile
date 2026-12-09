@@ -21,6 +21,10 @@ const String currentAppVersion = "1.2.0";
 const String updateCheckUrl =
     "https://api.github.com/repos/Fayez-Asmar-prog/salati-mobile/releases/latest";
 
+// رابط الموقع الرسمي للتحميل اليدوي
+const String officialWebsiteUrl =
+    "https://fayez-asmar-prog.github.io/apps/";
+
 // دالة طلب كامل أذونات الهاتف تلقائياً
 Future<void> requestAppPermissions() async {
   try {
@@ -186,6 +190,64 @@ Future<void> checkAppUpdate({bool isManual = false, BuildContext? context}) asyn
                           height: 1.5,
                         ),
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.lightBlueAccent,
+                        side: BorderSide(
+                          color: Colors.lightBlueAccent.withValues(alpha: 0.45),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                          horizontal: 12,
+                        ),
+                      ),
+                      icon: const Icon(Icons.language, size: 18),
+                      label: const Text(
+                        "فتح الموقع الرسمي للتحميل يدوياً",
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      onPressed: () async {
+                        final messenger =
+                            ScaffoldMessenger.maybeOf(ctx) ??
+                            ScaffoldMessenger.maybeOf(activeContext);
+                        try {
+                          final launched = await launchUrl(
+                            Uri.parse(officialWebsiteUrl),
+                            mode: LaunchMode.externalApplication,
+                          );
+                          if (!launched) {
+                            messenger?.showSnackBar(
+                              const SnackBar(
+                                content: Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: Text(
+                                    'تعذر فتح المتصفح تلقائياً. افتح: fayez-asmar-prog.github.io/apps',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (_) {
+                          messenger?.showSnackBar(
+                            const SnackBar(
+                              content: Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: Text(
+                                  'تعذر فتح المتصفح تلقائياً. افتح: fayez-asmar-prog.github.io/apps',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                      },
                     ),
                   ),
                 ],
