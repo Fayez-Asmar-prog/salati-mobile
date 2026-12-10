@@ -24,6 +24,33 @@ String formatCountdownDuration(Duration d) {
   return '${two(hours)}:${two(minutes)}:${two(seconds)}';
 }
 
+/// مواقيت السنن وأوقات الفضائل المحسوبة تلقائياً من مواقيت اليوم والغد الفعلية
+class SunnahTimes {
+  final DateTime duhaStart;
+  final DateTime duhaEnd;
+  final DateTime lastThirdNightStart;
+  final DateTime fridayHourStart;
+  final DateTime fridayHourEnd;
+  final bool isFriday;
+
+  const SunnahTimes({
+    required this.duhaStart,
+    required this.duhaEnd,
+    required this.lastThirdNightStart,
+    required this.fridayHourStart,
+    required this.fridayHourEnd,
+    required this.isFriday,
+  });
+
+  String get duhaRangeFormatted =>
+      '${formatArabicTime12(duhaStart)} – ${formatArabicTime12(duhaEnd)}';
+
+  String get lastThirdNightFormatted => formatArabicTime12(lastThirdNightStart);
+
+  String get fridayHourRangeFormatted =>
+      '${formatArabicTime12(fridayHourStart)} – ${formatArabicTime12(fridayHourEnd)}';
+}
+
 /// حاسبة المواقيت الفلكية الدقيقة (حساب تكراري على مرحلتين لمطابقة التقاويم الرسمية)
 class PrayerTimesCalculator {
   static double degToRad(double d) => d * math.pi / 180.0;
@@ -307,6 +334,41 @@ class PrayerTimesCalculator {
       'المغرب': toDate(maghrib, 'المغرب'),
       'العشاء': toDate(isha, 'العشاء'),
     };
+  }
+
+  /// حساب وقت صلاة الضحى، بداية الثلث الأخير من الليل، وساعة الاستجابة يوم الجمعة بدقة شرعية
+  static SunnahTimes calculateSunnahTimes({
+    required DateTime date,
+    required Map<String, DateTime> todayTimes,
+    required DateTime tomorrowFajr,
+  }) {
+    final sunrise = todayTimes['الشروق']!;
+    final dhuhr = todayTimes['الظهر']!;
+    final maghrib = todayTimes['المغرب']!;
+
+    final duhaStart = sunrise.add(const Duration(minutes: 15));
+    final duhaEnd = dhuhr.subtract(const Duration(minutes: 10));
+
+    final effectiveNextFajr = tomorrowFajr.isAfter(maghrib)
+        ? tomorrowFajr
+        : tomorrowFajr.add(const Duration(days: 1));
+    final nightDurationSeconds =
+        effectiveNextFajr.difference(maghrib).inSeconds;
+    final lastThirdOffsetSeconds = (nightDurationSeconds * 2 / 3).round();
+    final lastThirdNightStart =
+        maghrib.add(Duration(seconds: lastThirdOffsetSeconds));
+
+    final fridayHourStart = maghrib.subtract(const Duration(hours: 1));
+    final fridayHourEnd = maghrib;
+
+    return SunnahTimes(
+      duhaStart: duhaStart,
+      duhaEnd: duhaEnd,
+      lastThirdNightStart: lastThirdNightStart,
+      fridayHourStart: fridayHourStart,
+      fridayHourEnd: fridayHourEnd,
+      isFriday: date.weekday == DateTime.friday,
+    );
   }
 }
 

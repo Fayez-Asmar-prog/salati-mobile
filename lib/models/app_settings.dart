@@ -93,6 +93,7 @@ class AppSettingsData {
   bool periodicDhikrEnabled; // تذكير دوري بالذكر والاستغفار
   int periodicDhikrIntervalHours; // الفترة بالساعات (1، 2، 3، 4)
   bool periodicDhikrNightQuietEnabled; // عدم الإزعاج ليلاً (11 م - 7 ص)
+  bool fridayResponseHourReminderEnabled; // تذكير ساعة الاستجابة يوم الجمعة (قبل المغرب بساعة)
 
   AppSettingsData({
     this.autoLocation = true,
@@ -127,6 +128,7 @@ class AppSettingsData {
     this.periodicDhikrEnabled = true,
     this.periodicDhikrIntervalHours = 2,
     this.periodicDhikrNightQuietEnabled = true,
+    this.fridayResponseHourReminderEnabled = true,
   }) : prayerAdjustments =
            adjustments ??
            {
@@ -232,6 +234,7 @@ class AppSettingsData {
     'periodicDhikrEnabled': periodicDhikrEnabled,
     'periodicDhikrIntervalHours': periodicDhikrIntervalHours,
     'periodicDhikrNightQuietEnabled': periodicDhikrNightQuietEnabled,
+    'fridayResponseHourReminderEnabled': fridayResponseHourReminderEnabled,
   };
 
   factory AppSettingsData.fromJson(Map<String, dynamic> json) {
@@ -350,6 +353,8 @@ class AppSettingsData {
       periodicDhikrIntervalHours: rawPeriodicHours.clamp(1, 4),
       periodicDhikrNightQuietEnabled:
           json['periodicDhikrNightQuietEnabled'] ?? true,
+      fridayResponseHourReminderEnabled:
+          json['fridayResponseHourReminderEnabled'] ?? true,
     );
   }
 

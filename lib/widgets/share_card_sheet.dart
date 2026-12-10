@@ -6,7 +6,27 @@ import 'package:flutter/rendering.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../services/notification_service.dart';
-import '../services/update_service.dart';
+
+/// تجهيز نص المشاركة الصافي والمرتب بدون أي روابط أو عبارات ترويجية
+String buildCleanShareText({
+  required String bodyText,
+  String? reflection,
+  String? reference,
+}) {
+  final buffer = StringBuffer()..write(bodyText.trim());
+  if (reflection != null && reflection.trim().isNotEmpty) {
+    buffer
+      ..writeln()
+      ..writeln()
+      ..write(reflection.trim());
+  }
+  if (reference != null && reference.trim().isNotEmpty) {
+    buffer
+      ..writeln()
+      ..write('— ${reference.trim()}');
+  }
+  return buffer.toString();
+}
 
 class _ShareCardTheme {
   final String name;
@@ -43,11 +63,12 @@ const List<_ShareCardTheme> _kCardThemes = [
   ),
 ];
 
-/// فتح ورقة مشاركة الذكر أو بطاقة اليوم كصورة فاخرة أو كنص
+/// فتح ورقة مشاركة الذكر أو بطاقة اليوم كصورة فاخرة أو كنص نقي
 Future<void> showShareCardSheet(
   BuildContext context, {
   required String title,
   required String bodyText,
+  String? reflection,
   String? reference,
 }) {
   return showModalBottomSheet<void>(
@@ -60,6 +81,7 @@ Future<void> showShareCardSheet(
     builder: (ctx) => _ShareCardSheetContent(
       title: title,
       bodyText: bodyText,
+      reflection: reflection,
       reference: reference,
     ),
   );
@@ -68,11 +90,13 @@ Future<void> showShareCardSheet(
 class _ShareCardSheetContent extends StatefulWidget {
   final String title;
   final String bodyText;
+  final String? reflection;
   final String? reference;
 
   const _ShareCardSheetContent({
     required this.title,
     required this.bodyText,
+    this.reflection,
     this.reference,
   });
 
@@ -86,21 +110,12 @@ class _ShareCardSheetContentState extends State<_ShareCardSheetContent> {
   bool _isSharingImage = false;
 
   Future<void> _shareAsText() async {
-    final buffer = StringBuffer()
-      ..writeln('🕌 ${widget.title}')
-      ..writeln()
-      ..writeln(widget.bodyText);
-    if (widget.reference != null && widget.reference!.trim().isNotEmpty) {
-      buffer
-        ..writeln()
-        ..writeln('— ${widget.reference!.trim()}');
-    }
-    buffer
-      ..writeln()
-      ..writeln('من تطبيق صلاتي • بدون إعلانات:')
-      ..write(officialWebsiteUrl);
-
-    await SharePlus.instance.share(ShareParams(text: buffer.toString()));
+    final cleanText = buildCleanShareText(
+      bodyText: widget.bodyText,
+      reflection: widget.reflection,
+      reference: widget.reference,
+    );
+    await SharePlus.instance.share(ShareParams(text: cleanText));
   }
 
   Future<void> _shareAsImage() async {
@@ -138,8 +153,6 @@ class _ShareCardSheetContentState extends State<_ShareCardSheetContent> {
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'image/png')],
-          text:
-              'تطبيق صلاتي • بدون إعلانات\n$officialWebsiteUrl',
         ),
       );
     } catch (_) {
@@ -162,6 +175,10 @@ class _ShareCardSheetContentState extends State<_ShareCardSheetContent> {
   @override
   Widget build(BuildContext context) {
     final theme = _kCardThemes[_selectedThemeIdx];
+    final hasReflection =
+        widget.reflection != null && widget.reflection!.trim().isNotEmpty;
+    final hasReference =
+        widget.reference != null && widget.reference!.trim().isNotEmpty;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -185,7 +202,7 @@ class _ShareCardSheetContentState extends State<_ShareCardSheetContent> {
                   Icon(Icons.auto_awesome, color: Colors.amberAccent, size: 22),
                   SizedBox(width: 8),
                   Text(
-                    'مشاركة بطاقة ذكر فاخرة',
+                    'معاينة ومشاركة البطاقة',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 17,
@@ -196,15 +213,12 @@ class _ShareCardSheetContentState extends State<_ShareCardSheetContent> {
               ),
               const SizedBox(height: 14),
 
-              // البطاقة القابلة للالتقاط بدقة عالية (3x)
+              // البطاقة الفاخرة النقية القابلة للالتقاط بدقة عالية (3x)
               RepaintBoundary(
                 key: _repaintKey,
                 child: Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 22,
-                    vertical: 24,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(22, 24, 22, 16),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: theme.gradient,
@@ -252,33 +266,66 @@ class _ShareCardSheetContentState extends State<_ShareCardSheetContent> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      if (widget.reference != null &&
-                          widget.reference!.trim().isNotEmpty) ...[
+                      if (hasReflection) ...[
                         const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.22),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: theme.accent.withValues(alpha: 0.2),
+                            ),
+                          ),
+                          child: Text(
+                            widget.reflection!.trim(),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12.5,
+                              height: 1.55,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (hasReference) ...[
+                        const SizedBox(height: 12),
                         Text(
                           widget.reference!.trim(),
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: theme.accent.withValues(alpha: 0.85),
+                            color: theme.accent.withValues(alpha: 0.88),
                             fontSize: 11.5,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
-                      const SizedBox(height: 18),
-                      Container(
-                        height: 1,
-                        width: 120,
-                        color: theme.accent.withValues(alpha: 0.3),
-                      ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'تطبيق صلاتي • بدون إعلانات | fayez-asmar-prog.github.io/apps',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 10.5,
-                          letterSpacing: 0.2,
+                      const SizedBox(height: 16),
+                      // توقيع زاوي هادئ وراقٍ باسم التطبيق فقط بدون أي روابط
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.nights_stay_rounded,
+                              size: 13,
+                              color: theme.accent.withValues(alpha: 0.55),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'صلاتي',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.55),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],

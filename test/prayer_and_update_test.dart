@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salati_app/data/adhkar_data.dart';
 import 'package:salati_app/main.dart';
 import 'package:salati_app/services/notification_service.dart';
+import 'package:salati_app/widgets/share_card_sheet.dart';
 
 void main() {
   group('PrayerTimesCalculator accuracy & Arabic formatting', () {
@@ -31,6 +32,63 @@ void main() {
         expect(hm(times['العشاء']!), '18:59');
       },
     );
+
+    test('calculates Duha, Last Third of Night, and Friday Response Hour accurately', () {
+      final tuesday = DateTime(2026, 12, 8); // الثلاثاء
+      final todayTimes = PrayerTimesCalculator.calculate(
+        date: tuesday,
+        latitude: 31.9539,
+        longitude: 35.9106,
+        timezone: 3.0,
+        method: 'تلقائي (مستحسن - حسب الدولة والموقع)',
+        asrMethod: 'شافعي، مالكي، حنبلي (المعتمد في كافة الدول العربية)',
+        adjustments: const {},
+      );
+      final tomorrowTimes = PrayerTimesCalculator.calculate(
+        date: tuesday.add(const Duration(days: 1)),
+        latitude: 31.9539,
+        longitude: 35.9106,
+        timezone: 3.0,
+        method: 'تلقائي (مستحسن - حسب الدولة والموقع)',
+        asrMethod: 'شافعي، مالكي، حنبلي (المعتمد في كافة الدول العربية)',
+        adjustments: const {},
+      );
+
+      final sunnah = PrayerTimesCalculator.calculateSunnahTimes(
+        date: tuesday,
+        todayTimes: todayTimes,
+        tomorrowFajr: tomorrowTimes['الفجر']!,
+      );
+
+      // الشروق 07:24 + 15 دقيقة = 07:39، الظهر 12:28 - 10 دقائق = 12:18
+      expect(sunnah.duhaStart, DateTime(2026, 12, 8, 7, 39));
+      expect(sunnah.duhaEnd, DateTime(2026, 12, 8, 12, 18));
+      expect(sunnah.duhaRangeFormatted, '07:39 ص – 12:18 م');
+
+      // المغرب 17:37 إلى فجر الغد (05:58) = 741 دقيقة -> ثلثاها = 494 دقيقة -> 01:51 ص
+      final expectedNightSec =
+          tomorrowTimes['الفجر']!.difference(todayTimes['المغرب']!).inSeconds;
+      final expectedLastThird = todayTimes['المغرب']!.add(
+        Duration(seconds: (expectedNightSec * 2 / 3).round()),
+      );
+      expect(sunnah.lastThirdNightStart, expectedLastThird);
+      expect(sunnah.lastThirdNightStart.isAfter(todayTimes['العشاء']!), isTrue);
+      expect(sunnah.lastThirdNightStart.isBefore(tomorrowTimes['الفجر']!), isTrue);
+
+      // ساعة الاستجابة: آخر ساعة قبل المغرب
+      expect(sunnah.fridayHourStart, DateTime(2026, 12, 8, 16, 37));
+      expect(sunnah.fridayHourEnd, DateTime(2026, 12, 8, 17, 37));
+      expect(sunnah.isFriday, isFalse);
+
+      // التحقق من تمييز يوم الجمعة
+      final friday = DateTime(2026, 12, 11);
+      final fridaySunnah = PrayerTimesCalculator.calculateSunnahTimes(
+        date: friday,
+        todayTimes: todayTimes,
+        tomorrowFajr: tomorrowTimes['الفجر']!,
+      );
+      expect(fridaySunnah.isFriday, isTrue);
+    });
 
     test('formats 12-hour times in pure Arabic without AM/PM', () {
       expect(formatArabicTime12(DateTime(2026, 12, 8, 5, 57)), '05:57 ص');
@@ -118,57 +176,62 @@ void main() {
   });
 
   group('AppSettingsData serialization & clamping', () {
-    test('persists all new toggles, clamps hijriAdjustment, and cleans GPS label', () async {
-      SharedPreferences.setMockInitialValues({});
-      final original = AppSettingsData(
-        locationLabel: AppSettingsData.cleanLocationLabel('عمّان، الأردن (GPS)'),
-        hijriAdjustment: 2,
-        ongoingCountdownEnabled: false,
-        morningAdhkarReminderEnabled: false,
-        eveningAdhkarReminderEnabled: true,
-        sunnahFastingReminderEnabled: true,
-        whiteDaysReminderEnabled: true,
-        showDailyPrayerLog: false,
-        periodicDhikrEnabled: false,
-        periodicDhikrIntervalHours: 3,
-        periodicDhikrNightQuietEnabled: false,
-      );
-      await original.saveToPrefs();
+    test(
+      'persists all toggles including Friday response hour, clamps ranges, and cleans GPS label',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final original = AppSettingsData(
+          locationLabel: AppSettingsData.cleanLocationLabel('عمّان، الأردن (GPS)'),
+          hijriAdjustment: 2,
+          ongoingCountdownEnabled: false,
+          morningAdhkarReminderEnabled: false,
+          eveningAdhkarReminderEnabled: true,
+          sunnahFastingReminderEnabled: true,
+          whiteDaysReminderEnabled: true,
+          showDailyPrayerLog: false,
+          periodicDhikrEnabled: false,
+          periodicDhikrIntervalHours: 3,
+          periodicDhikrNightQuietEnabled: false,
+          fridayResponseHourReminderEnabled: false,
+        );
+        await original.saveToPrefs();
 
-      final loaded = await AppSettingsData.loadFromPrefs();
-      expect(loaded.locationLabel, 'عمّان، الأردن (تلقائي)');
-      expect(loaded.hijriAdjustment, 2);
-      expect(loaded.ongoingCountdownEnabled, isFalse);
-      expect(loaded.morningAdhkarReminderEnabled, isFalse);
-      expect(loaded.eveningAdhkarReminderEnabled, isTrue);
-      expect(loaded.sunnahFastingReminderEnabled, isTrue);
-      expect(loaded.whiteDaysReminderEnabled, isTrue);
-      expect(loaded.showDailyPrayerLog, isFalse);
-      expect(loaded.periodicDhikrEnabled, isFalse);
-      expect(loaded.periodicDhikrIntervalHours, 3);
-      expect(loaded.periodicDhikrNightQuietEnabled, isFalse);
+        final loaded = await AppSettingsData.loadFromPrefs();
+        expect(loaded.locationLabel, 'عمّان، الأردن (تلقائي)');
+        expect(loaded.hijriAdjustment, 2);
+        expect(loaded.ongoingCountdownEnabled, isFalse);
+        expect(loaded.morningAdhkarReminderEnabled, isFalse);
+        expect(loaded.eveningAdhkarReminderEnabled, isTrue);
+        expect(loaded.sunnahFastingReminderEnabled, isTrue);
+        expect(loaded.whiteDaysReminderEnabled, isTrue);
+        expect(loaded.showDailyPrayerLog, isFalse);
+        expect(loaded.periodicDhikrEnabled, isFalse);
+        expect(loaded.periodicDhikrIntervalHours, 3);
+        expect(loaded.periodicDhikrNightQuietEnabled, isFalse);
+        expect(loaded.fridayResponseHourReminderEnabled, isFalse);
 
-      final clampedHigh = AppSettingsData.fromJson({
-        'hijriAdjustment': 9,
-        'periodicDhikrIntervalHours': 12,
-      });
-      final clampedLow = AppSettingsData.fromJson({
-        'hijriAdjustment': -7,
-        'periodicDhikrIntervalHours': 0,
-      });
-      expect(clampedHigh.hijriAdjustment, 2);
-      expect(clampedLow.hijriAdjustment, -2);
-      expect(clampedHigh.periodicDhikrIntervalHours, 4);
-      expect(clampedLow.periodicDhikrIntervalHours, 1);
-    });
+        final clampedHigh = AppSettingsData.fromJson({
+          'hijriAdjustment': 9,
+          'periodicDhikrIntervalHours': 12,
+        });
+        final clampedLow = AppSettingsData.fromJson({
+          'hijriAdjustment': -7,
+          'periodicDhikrIntervalHours': 0,
+        });
+        expect(clampedHigh.hijriAdjustment, 2);
+        expect(clampedLow.hijriAdjustment, -2);
+        expect(clampedHigh.periodicDhikrIntervalHours, 4);
+        expect(clampedLow.periodicDhikrIntervalHours, 1);
+      },
+    );
   });
 
-  group('Authentic Adhkar & Daily Cards integrity', () {
-    test('contains verified non-empty morning/evening adhkar, presets, and daily cards', () {
+  group('Authentic Adhkar & 60 Daily Cards integrity', () {
+    test('contains 60 verified daily cards with reflections and zero unsupported glyphs', () {
       expect(kMorningAdhkar.length, greaterThanOrEqualTo(15));
       expect(kEveningAdhkar.length, greaterThanOrEqualTo(15));
       expect(kTasbihPresets.length, greaterThanOrEqualTo(6));
-      expect(kDailyCards.length, greaterThanOrEqualTo(5));
+      expect(kDailyCards.length, 60);
 
       for (final item in [...kMorningAdhkar, ...kEveningAdhkar]) {
         expect(item.id.trim(), isNotEmpty);
@@ -182,17 +245,44 @@ void main() {
       }
 
       for (final card in kDailyCards) {
+        expect(card.title.trim(), isNotEmpty);
+        expect(card.text.trim(), isNotEmpty);
+        expect(card.reference.trim(), isNotEmpty);
+        expect(card.reflection?.trim() ?? '', isNotEmpty);
         expect(card.text.contains('\u06DD'), isFalse);
         expect(card.text.contains('\uFD3E'), isFalse);
         expect(card.text.contains('\uFD3F'), isFalse);
+        expect(card.reflection!.contains('\u06DD'), isFalse);
+        expect(card.reflection!.contains('\uFD3E'), isFalse);
+        expect(card.reflection!.contains('\uFD3F'), isFalse);
       }
 
-      final todayCard = getTodayDailyCard(DateTime(2026, 12, 9));
+      final todayCard = getTodayDailyCard(DateTime(2026, 12, 10));
       expect(todayCard.text.trim(), isNotEmpty);
       expect(kPeriodicDhikrMessages.length, greaterThanOrEqualTo(12));
       for (final msg in kPeriodicDhikrMessages) {
         expect(msg.trim(), isNotEmpty);
       }
+    });
+  });
+
+  group('Clean pure sharing text without URLs or promotional clutter', () {
+    test('buildCleanShareText includes body, reflection, reference and ZERO URLs', () {
+      final card = kDailyCards.first;
+      final shared = buildCleanShareText(
+        bodyText: card.text,
+        reflection: card.reflection,
+        reference: card.reference,
+      );
+
+      expect(shared, contains(card.text));
+      expect(shared, contains(card.reflection!));
+      expect(shared, contains(card.reference));
+      expect(shared.toLowerCase(), isNot(contains('http')));
+      expect(shared.toLowerCase(), isNot(contains('github')));
+      expect(shared.toLowerCase(), isNot(contains('fayez')));
+      expect(shared, isNot(contains('بدون إعلانات')));
+      expect(shared, isNot(contains('من تطبيق صلاتي')));
     });
   });
 
@@ -254,12 +344,12 @@ void main() {
   });
 
   group('GitHub update version comparison', () {
-    test('detects newer version for 1.3.0 over 1.2.0 and 1.1.0', () {
-      expect(currentAppVersion, '1.3.0');
-      expect(isNewerVersion('1.3.0', '1.2.0'), isTrue);
-      expect(isNewerVersion('v1.3.0', '1.1.0'), isTrue);
-      expect(isNewerVersion('1.3.0', '1.3.0'), isFalse);
-      expect(isNewerVersion('1.2.0', '1.3.0'), isFalse);
+    test('detects newer version for 1.4.0 over 1.3.0 and 1.2.0', () {
+      expect(currentAppVersion, '1.4.0');
+      expect(isNewerVersion('1.4.0', '1.3.0'), isTrue);
+      expect(isNewerVersion('v1.4.0', '1.2.0'), isTrue);
+      expect(isNewerVersion('1.4.0', '1.4.0'), isFalse);
+      expect(isNewerVersion('1.3.0', '1.4.0'), isFalse);
     });
   });
 
@@ -303,7 +393,6 @@ void main() {
         await tester.tap(find.text('open'));
         await tester.pumpAndSettle();
 
-        // التعديل على مفتاح الاهتزاز يتحقق من الحفظ الفوري
         final vibrationTile =
             find.widgetWithText(SwitchListTile, 'الاهتزاز مع الأذان');
         await tester.scrollUntilVisible(vibrationTile, 250);
@@ -312,7 +401,6 @@ void main() {
         await tester.tap(vibrationTile);
         await tester.pumpAndSettle();
 
-        // التعديل على مفتاح تذكير صيام الاثنين والخميس يتحقق من الحفظ الفوري للميزات الجديدة
         final fastingTile =
             find.widgetWithText(SwitchListTile, 'تذكير صيام الاثنين والخميس');
         await tester.scrollUntilVisible(fastingTile, 300);
@@ -327,7 +415,6 @@ void main() {
         expect(liveUpdated?.vibration, isFalse);
         expect(liveUpdated?.sunnahFastingReminderEnabled, isTrue);
 
-        // الضغط على سهم الرجوع بالأعلى يجب ألا يتعطل ويعيد الإعدادات المحدثة
         await tester.tap(find.byIcon(Icons.arrow_forward_ios));
         await tester.pumpAndSettle();
 

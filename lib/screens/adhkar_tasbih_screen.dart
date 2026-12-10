@@ -399,6 +399,7 @@ class _AdhkarTasbihScreenState extends State<AdhkarTasbihScreen>
                                     context,
                                     title: '$sectionLabel • ${item.title}',
                                     bodyText: item.text,
+                                    reflection: item.virtue,
                                     reference: item.source,
                                   );
                                 },

@@ -1690,6 +1690,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             const Divider(color: Colors.white10, height: 1),
                             _buildCustomSwitch(
+                              title: 'تذكير ساعة الاستجابة يوم الجمعة',
+                              subtitle:
+                                  'إشعار هادئ قبل مغرب يوم الجمعة بساعة لاغتنام الدعاء',
+                              value: settings.fridayResponseHourReminderEnabled,
+                              onChanged: (val) => _updateAndSave(
+                                () =>
+                                    settings.fridayResponseHourReminderEnabled =
+                                        val,
+                              ),
+                            ),
+                            const Divider(color: Colors.white10, height: 1),
+                            _buildCustomSwitch(
                               title: 'تذكير دوري بالذكر والاستغفار',
                               subtitle: settings.periodicDhikrEnabled
                                   ? 'إشعار هادئ بأذكار واستغفار موثّق كل ${settings.periodicDhikrIntervalHours == 1 ? 'ساعة' : settings.periodicDhikrIntervalHours == 2 ? 'ساعتين' : '${settings.periodicDhikrIntervalHours} ساعات'}'

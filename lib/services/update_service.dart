@@ -13,7 +13,7 @@ import 'notification_service.dart';
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 /// رقم الإصدار الحالي للتطبيق
-const String currentAppVersion = '1.3.0';
+const String currentAppVersion = '1.4.0';
 
 /// رابط فحص التحديثات المباشر من واجهة الإصدارات الرسمية
 const String updateCheckUrl =

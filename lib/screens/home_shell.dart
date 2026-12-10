@@ -381,6 +381,32 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
 
+    // 5. تذكير ساعة الاستجابة يوم الجمعة (قبل مغرب الجمعة بساعة) للأسبوعين القادمين
+    if (settings.fridayResponseHourReminderEnabled) {
+      int fridayId = 2401;
+      for (int day = 0; day < 14; day++) {
+        final target = now.add(Duration(days: day));
+        if (target.weekday == DateTime.friday) {
+          final dayTimes = _getPrayerTimesFor(target);
+          final maghrib = dayTimes['المغرب'];
+          if (maghrib != null) {
+            final reminderDt = maghrib.subtract(const Duration(hours: 1));
+            if (reminderDt.isAfter(now)) {
+              spiritualReminders.add(
+                SpiritualReminderItem(
+                  id: fridayId++,
+                  title: '🤲 ساعة الاستجابة يوم الجمعة',
+                  body:
+                      'بقيت ساعة على مغرب يوم الجمعة — أكثر من الدعاء والاستغفار والصلاة على النبي ﷺ.',
+                  time: reminderDt,
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+
     // الانتظار الحتمي لإكمال جدولة التنبيهات و cancelAll() قبل تحديث الويدجت والإشعار الثابت
     await NotificationService().schedulePrayersList(
       prayerList,
