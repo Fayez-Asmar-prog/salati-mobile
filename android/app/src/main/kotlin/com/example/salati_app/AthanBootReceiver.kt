@@ -18,6 +18,10 @@ class AthanBootReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             restoreAlarms(context)
+            SalatiWidgetProvider.updateAllWidgets(context)
+            SalatiFullPrayersWidgetProvider.updateAllWidgets(context)
+            SalatiDhikrWidgetProvider.updateAllWidgets(context, advance = false)
+            OngoingPrayerNotificationHelper.refresh(context)
         }
     }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="salati_widget_label">صلاتي — الصلاة القادمة (مصغّر)</string>
+    <string name="salati_widget_description">شريط مصغّر يعرض الصلاة القادمة ووقتها والعدّ التنازلي الحي بدون إشغال مساحة</string>
+
+    <string name="salati_full_widget_label">صلاتي — جدول الصلوات الخمس</string>
+    <string name="salati_full_widget_description">يعرض المدينة والتاريخ الهجري والصلاة القادمة مع جدول الصلوات الخمس اليومية كاملة</string>
+
+    <string name="salati_dhikr_widget_label">صلاتي — أذكار واستغفار</string>
+    <string name="salati_dhikr_widget_description">يعرض أذكاراً واستغفاراً موثّقاً مع زر تبديل فوري بلمسة واحدة دون فتح التطبيق</string>
+</resources>

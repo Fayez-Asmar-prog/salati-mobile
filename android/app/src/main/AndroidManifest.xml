@@ -28,9 +28,12 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
 
-    <!-- 8. تصريح الوصول للإنترنت وشبكة الاتصال لفحص التحديثات المباشرة من GitHub -->
+    <!-- 8. تصريح الوصول للإنترنت وشبكة الاتصال لفحص وتحميل التحديثات المباشرة من GitHub -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+
+    <!-- 9. إذن التثبيت المباشر للتحديثات (APK) من داخل التطبيق -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
     <application
         android:label="صلاتي"
@@ -87,8 +90,61 @@
                 <action android:name="com.example.salati_app.ACTION_STOP_ATHAN" />
                 <action android:name="com.example.salati_app.ACTION_RESTORE_RINGER" />
                 <action android:name="com.example.salati_app.ACTION_IQAMA_ALERT" />
+                <action android:name="com.example.salati_app.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.example.salati_app.ACTION_ONGOING_DISMISSED" />
             </intent-filter>
         </receiver>
+
+        <!-- ويدجت 1: صلاتي — الصلاة القادمة (مصغّر) -->
+        <receiver
+            android:name=".SalatiWidgetProvider"
+            android:exported="true"
+            android:label="@string/salati_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/salati_widget_info" />
+        </receiver>
+
+        <!-- ويدجت 2: صلاتي — جدول الصلوات الخمس -->
+        <receiver
+            android:name=".SalatiFullPrayersWidgetProvider"
+            android:exported="true"
+            android:label="@string/salati_full_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/salati_full_widget_info" />
+        </receiver>
+
+        <!-- ويدجت 3: صلاتي — أذكار واستغفار -->
+        <receiver
+            android:name=".SalatiDhikrWidgetProvider"
+            android:exported="true"
+            android:label="@string/salati_dhikr_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.salati_app.ACTION_NEXT_DHIKR" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/salati_dhikr_widget_info" />
+        </receiver>
+
+        <!-- مزود الملفات الآمن لفتح مثبّت التحديث (APK) من داخل التطبيق -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- مستقبل إعادة تشغيل الجهاز لاستعادة كافة مواقيت الصلاة تلقائياً دون فتح التطبيق -->
         <receiver
@@ -103,9 +159,9 @@
             </intent-filter>
         </receiver>
 
-        <!-- مستلم المنبهات المجدولة لإعادة ضبط المنبه عند إعادة تشغيل الهاتف (Flutter local notifications) -->
+        <!-- مستلم المنبهات المجدولة لإعادة ضبط إشعارات الأذكار والصيام والذكر الدوري بعد إعادة التشغيل -->
         <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
-        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+        <receiver android:exported="true" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>

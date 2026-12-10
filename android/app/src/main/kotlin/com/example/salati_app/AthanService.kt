@@ -37,7 +37,27 @@ class AthanService : Service(), SensorEventListener {
         var isPlaying: Boolean = false
             private set
 
+        @Volatile
+        private var savedAlarmVolume: Int? = null
+
+        @Volatile
+        private var didModifyAlarmVolume: Boolean = false
+
+        fun restoreAlarmVolumeIfModified(context: Context) {
+            if (!didModifyAlarmVolume) return
+            val previousVolume = savedAlarmVolume
+            didModifyAlarmVolume = false
+            savedAlarmVolume = null
+            if (previousVolume != null) {
+                try {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.setStreamVolume(AudioManager.STREAM_ALARM, previousVolume, 0)
+                } catch (_: Exception) {}
+            }
+        }
+
         fun stopIfRunning(context: Context) {
+            restoreAlarmVolumeIfModified(context)
             try {
                 context.stopService(Intent(context, AthanService::class.java))
             } catch (_: Exception) {}
@@ -195,15 +215,21 @@ class AthanService : Service(), SensorEventListener {
 
         val volFloat = volume.toFloat().coerceIn(0.1f, 1.0f)
 
-        // 4. ضبط مستوى صوت المنبه فقط إذا كان مكتوماً أو أقل من المطلوب بشكل حرج
+        // 4. حفظ مستوى صوت منبه الهاتف الأصلي دون خفضه أبداً؛
+        // يتم رفعه مؤقتاً فقط إذا كان مكتوماً كلياً (0) أثناء الأذان الصوتي ثم استعادته فور الانتهاء.
+        // أما مستوى صوت الأذان من إعدادات التطبيق فيُضبط عبر mediaPlayer.setVolume(volFloat, volFloat) فقط.
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         try {
             audioManager?.let { am ->
-                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
                 val currentVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
-                val targetVol = (maxVol * volFloat).toInt().coerceAtLeast(1)
-                if (currentVol != targetVol) {
-                    am.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+                if (!didModifyAlarmVolume) {
+                    savedAlarmVolume = currentVol
+                }
+                if (athanMode != "صامت (اهتزاز فقط)" && currentVol == 0) {
+                    val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    val tempAudibleVol = (maxVol * 0.7f).toInt().coerceAtLeast(1)
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, tempAudibleVol, 0)
+                    didModifyAlarmVolume = true
                 }
             }
         } catch (_: Exception) {}
@@ -405,6 +431,9 @@ class AthanService : Service(), SensorEventListener {
             } catch (_: Exception) {}
         }
         mediaPlayer = null
+
+        // استعادة مستوى صوت منبه الهاتف الأصلي فوراً إذا تم تعديله مؤقتاً وقت الأذان
+        restoreAlarmVolumeIfModified(this)
 
         try {
             vibrator?.cancel()

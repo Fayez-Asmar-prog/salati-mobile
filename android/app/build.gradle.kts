@@ -28,6 +28,15 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             isShrinkResources = false
             isMinifyEnabled = false
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 

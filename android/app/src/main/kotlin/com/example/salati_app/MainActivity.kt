@@ -6,29 +6,63 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.example.salati_app/athan_native"
+    private val QIBLA_EVENT_CHANNEL = "com.example.salati_app/qibla_sensor"
+    private var methodChannel: MethodChannel? = null
+    private var previewPlayer: MediaPlayer? = null
+    @Volatile
+    private var tasbihVolumeCaptureEnabled: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         configureLockScreenDisplay()
+    }
+
+    override fun onPause() {
+        // إعادة زر الصوت لوظيفته الطبيعية فور الخروج من التطبيق أو تصغيره
+        tasbihVolumeCaptureEnabled = false
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        tasbihVolumeCaptureEnabled = false
+        stopPreviewPlayback()
+        super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && AthanService.isPlaying) {
             AthanService.stopIfRunning(this)
+            return true
+        }
+        if (tasbihVolumeCaptureEnabled && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                runOnUiThread {
+                    try {
+                        methodChannel?.invokeMethod("onVolumeTasbihPress", null)
+                    } catch (_: Exception) {}
+                }
+            }
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -53,8 +87,13 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, QIBLA_EVENT_CHANNEL)
+            .setStreamHandler(QiblaSensorStream(applicationContext))
+
+        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "schedulePrayer" -> {
                     val id = call.argument<Int>("id") ?: 0
@@ -173,8 +212,196 @@ class MainActivity : FlutterActivity() {
                     clearSavedAlarms()
                     result.success(true)
                 }
+                "updateWidgetData" -> {
+                    val locationLabel = call.argument<String>("locationLabel") ?: "عمّان، الأردن"
+                    val hijriDate = call.argument<String>("hijriDate") ?: ""
+                    val prayersJson = call.argument<String>("prayersJson") ?: "[]"
+                    val ongoingEnabled = call.argument<Boolean>("ongoingEnabled")
+                    SalatiWidgetProvider.saveWidgetDataAndRefresh(this, locationLabel, hijriDate, prayersJson)
+                    if (ongoingEnabled != null) {
+                        OngoingPrayerNotificationHelper.setEnabled(this, ongoingEnabled)
+                    } else {
+                        OngoingPrayerNotificationHelper.refresh(this)
+                    }
+                    result.success(true)
+                }
+                "setOngoingCountdownEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    OngoingPrayerNotificationHelper.setEnabled(this, enabled)
+                    result.success(true)
+                }
+                "refreshOngoingCountdown" -> {
+                    OngoingPrayerNotificationHelper.refresh(this)
+                    result.success(true)
+                }
+                "setTasbihVolumeCapture" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    tasbihVolumeCaptureEnabled = enabled
+                    result.success(true)
+                }
+                "getShareCacheDir" -> {
+                    try {
+                        val dir = File(cacheDir, "shares")
+                        if (!dir.exists()) dir.mkdirs()
+                        result.success(dir.absolutePath)
+                    } catch (e: Exception) {
+                        result.error("SHARE_CACHE_ERROR", e.message, null)
+                    }
+                }
+                "playPreviewAthan" -> {
+                    val voiceName = call.argument<String>("voiceName") ?: "athan_makkah"
+                    val volume = (call.argument<Number>("volume"))?.toDouble() ?: 1.0
+                    val ok = playPreviewFromRaw(voiceName, volume)
+                    result.success(ok)
+                }
+                "stopPreviewAthan" -> {
+                    stopPreviewPlayback()
+                    result.success(true)
+                }
+                "getUpdateCacheDir" -> {
+                    try {
+                        val dir = File(cacheDir, "updates")
+                        if (!dir.exists()) dir.mkdirs()
+                        result.success(dir.absolutePath)
+                    } catch (e: Exception) {
+                        result.error("CACHE_ERROR", e.message, null)
+                    }
+                }
+                "cleanupUpdateApks" -> {
+                    try {
+                        val dir = File(cacheDir, "updates")
+                        if (dir.exists()) {
+                            dir.listFiles()?.forEach { file ->
+                                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                                    file.delete()
+                                }
+                            }
+                        }
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "canRequestPackageInstalls" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        result.success(packageManager.canRequestPackageInstalls())
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "openInstallPermissionSettings" -> {
+                    openUnknownSourcesSettings()
+                    result.success(true)
+                }
+                "installApk" -> {
+                    val filePath = call.argument<String>("filePath") ?: ""
+                    val status = launchApkInstaller(filePath)
+                    result.success(status)
+                }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun playPreviewFromRaw(voiceName: String, volume: Double): Boolean {
+        stopPreviewPlayback()
+        return try {
+            val resId = resources.getIdentifier(voiceName, "raw", packageName)
+            if (resId == 0) return false
+            val afd = resources.openRawResourceFd(resId) ?: return false
+            val volFloat = volume.toFloat().coerceIn(0.05f, 1.0f)
+            previewPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                setVolume(volFloat, volFloat)
+                setOnCompletionListener {
+                    stopPreviewPlayback()
+                    runOnUiThread {
+                        try {
+                            methodChannel?.invokeMethod("onPreviewComplete", null)
+                        } catch (_: Exception) {}
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopPreviewPlayback()
+                    runOnUiThread {
+                        try {
+                            methodChannel?.invokeMethod("onPreviewComplete", null)
+                        } catch (_: Exception) {}
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            stopPreviewPlayback()
+            false
+        }
+    }
+
+    private fun stopPreviewPlayback() {
+        previewPlayer?.let { mp ->
+            try {
+                if (mp.isPlaying) mp.stop()
+            } catch (_: Exception) {}
+            try {
+                mp.reset()
+            } catch (_: Exception) {}
+            try {
+                mp.release()
+            } catch (_: Exception) {}
+        }
+        previewPlayer = null
+    }
+
+    private fun openUnknownSourcesSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun launchApkInstaller(filePath: String): String {
+        return try {
+            val apkFile = File(filePath)
+            if (!apkFile.exists() || apkFile.length() <= 0L) {
+                return "FILE_NOT_FOUND"
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                openUnknownSourcesSettings()
+                return "NEEDS_PERMISSION"
+            }
+
+            val apkUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
+            "STARTED"
+        } catch (e: Exception) {
+            e.printStackTrace()
+            "ERROR:${e.message}"
         }
     }
 

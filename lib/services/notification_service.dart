@@ -36,6 +36,27 @@ class ScheduledPrayer {
   });
 }
 
+class SpiritualReminderItem {
+  final int id;
+  final String title;
+  final String body;
+  final DateTime time;
+  final String channelId;
+  final String channelName;
+  final String channelDescription;
+
+  const SpiritualReminderItem({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.time,
+    this.channelId = NotificationService.spiritualChannelId,
+    this.channelName = 'تذكيرات الأذكار والصيام',
+    this.channelDescription =
+        'إشعارات هادئة لأذكار الصباح والمساء وصيام السنّة والأيام البيض',
+  });
+}
+
 const MethodChannel _nativeAthanChannel =
     MethodChannel('com.example.salati_app/athan_native');
 
@@ -44,10 +65,39 @@ class NotificationService {
   factory NotificationService() => _instance;
   NotificationService._internal();
 
+  static const String spiritualChannelId = 'salati_spiritual_reminders_v1';
+  static const String periodicDhikrChannelId = 'salati_periodic_dhikr_v1';
+
   final FlutterLocalNotificationsPlugin _notificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
   bool _initialized = false;
+  bool _channelHandlerBound = false;
+  VoidCallback? _onPreviewComplete;
+  VoidCallback? _onVolumeTasbihPress;
+  Future<void> _scheduleQueue = Future<void>.value();
+
+  void _ensureMethodCallHandler() {
+    if (_channelHandlerBound) return;
+    _channelHandlerBound = true;
+    _nativeAthanChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onPreviewComplete') {
+        _onPreviewComplete?.call();
+      } else if (call.method == 'onVolumeTasbihPress') {
+        _onVolumeTasbihPress?.call();
+      }
+    });
+  }
+
+  void setPreviewCompleteCallback(VoidCallback? callback) {
+    _onPreviewComplete = callback;
+    _ensureMethodCallHandler();
+  }
+
+  void setVolumeTasbihCallback(VoidCallback? callback) {
+    _onVolumeTasbihPress = callback;
+    _ensureMethodCallHandler();
+  }
 
   static String resolveNativeVoiceKey({
     required String prayerName,
@@ -76,10 +126,60 @@ class NotificationService {
     return prayerName == 'الفجر' ? 'athan_fajr' : 'athan_makkah';
   }
 
+  /// توليد قائمة أوقات التذكير الدوري بالذكر والاستغفار خلال الـ 48 ساعة القادمة
+  /// مع احترام خيار عدم الإزعاج ليلاً (11 م - 7 ص).
+  static List<SpiritualReminderItem> buildPeriodicDhikrReminders({
+    required DateTime now,
+    required int intervalHours,
+    required bool nightQuietEnabled,
+    required List<String> messages,
+    int horizonHours = 48,
+    int startId = 3001,
+  }) {
+    if (messages.isEmpty) return const [];
+    final safeInterval = intervalHours.clamp(1, 4);
+    final items = <SpiritualReminderItem>[];
+
+    // البدء من أقرب رأس ساعة قادم يبعد 15 دقيقة على الأقل
+    DateTime cursor = DateTime(now.year, now.month, now.day, now.hour)
+        .add(const Duration(hours: 1));
+    if (cursor.difference(now).inMinutes < 15) {
+      cursor = cursor.add(Duration(hours: safeInterval));
+    }
+
+    final end = now.add(Duration(hours: horizonHours));
+    int index = (now.day + now.hour) % messages.length;
+    int id = startId;
+
+    while (!cursor.isAfter(end)) {
+      final isNightQuiet =
+          nightQuietEnabled && (cursor.hour >= 23 || cursor.hour < 7);
+      if (!isNightQuiet && cursor.isAfter(now)) {
+        final text = messages[index % messages.length];
+        items.add(
+          SpiritualReminderItem(
+            id: id++,
+            title: '📿 ذكر واستغفار',
+            body: text,
+            time: cursor,
+            channelId: periodicDhikrChannelId,
+            channelName: 'تذكير الذكر والاستغفار الدوري',
+            channelDescription:
+                'إشعارات هادئة دورية بالذكر والاستغفار والصلاة على النبي ﷺ',
+          ),
+        );
+        index++;
+      }
+      cursor = cursor.add(Duration(hours: safeInterval));
+    }
+    return items;
+  }
+
   Future<void> initialize() async {
     if (_initialized) return;
 
     try {
+      _ensureMethodCallHandler();
       tz_data.initializeTimeZones();
 
       const AndroidInitializationSettings androidSettings =
@@ -108,7 +208,7 @@ class NotificationService {
           await androidPlugin.requestExactAlarmsPermission();
         } catch (_) {}
 
-        // حذف قنوات الأذان القديمة المكررة من flutter_local_notifications لمنع ازدواجية الصوت نهائياً
+        // حذف قنوات الأذان القديمة المكررة لمنع ازدواجية الصوت نهائياً
         final oldChannelIds = [
           'salati_athan_fajr',
           'salati_athan_makkah',
@@ -132,7 +232,7 @@ class NotificationService {
           } catch (_) {}
         }
 
-        // قناة واحدة فقط للتذكير المسبق قبل الصلاة (أما الأذان نفسه فيُدار حصرياً عبر نظام AthanService الأصلي الموحد)
+        // قناة التذكير قبل الصلاة
         const reminderChannel = AndroidNotificationChannel(
           'salati_reminder_channel_v3',
           'تذكير اقتراب موعد الصلاة',
@@ -142,19 +242,62 @@ class NotificationService {
           enableVibration: true,
         );
         await androidPlugin.createNotificationChannel(reminderChannel);
+
+        // قناة هادئة مستقلة لتذكيرات الأذكار وصيام السنّة والأيام البيض
+        const spiritualChannel = AndroidNotificationChannel(
+          spiritualChannelId,
+          'تذكيرات الأذكار والصيام',
+          description:
+              'إشعارات هادئة لأذكار الصباح والمساء وصيام السنّة والأيام البيض',
+          importance: Importance.defaultImportance,
+          playSound: true,
+          enableVibration: false,
+        );
+        await androidPlugin.createNotificationChannel(spiritualChannel);
+
+        // قناة هادئة مستقلة للتذكير الدوري بالذكر والاستغفار
+        const periodicDhikrChannel = AndroidNotificationChannel(
+          periodicDhikrChannelId,
+          'تذكير الذكر والاستغفار الدوري',
+          description:
+              'إشعارات هادئة دورية بالذكر والاستغفار والصلاة على النبي ﷺ',
+          importance: Importance.defaultImportance,
+          playSound: true,
+          enableVibration: false,
+        );
+        await androidPlugin.createNotificationChannel(periodicDhikrChannel);
       }
 
       _initialized = true;
-      debugPrint('NotificationService initialized successfully (Unified Native Athan).');
     } catch (e) {
       debugPrint('Error initializing NotificationService: $e');
     }
   }
 
-  /// جدولة قائمة كاملة من مواقيت الصلوات للأيام القادمة عبر نظام تنبيه واحد فقط
-  Future<void> schedulePrayersList(List<ScheduledPrayer> prayers) async {
+  /// جدولة قائمة الصلوات + تذكيرات الأذكار والصيام والذكر الدوري بشكل متسلسل آمن
+  /// لمنع أي تعارض بين cancelAll() والإشعار الثابت (77702).
+  Future<void> schedulePrayersList(
+    List<ScheduledPrayer> prayers, {
+    List<SpiritualReminderItem> spiritualReminders = const [],
+  }) {
+    final next = _scheduleQueue.then(
+      (_) => _runSchedulePrayersList(
+        prayers,
+        spiritualReminders: spiritualReminders,
+      ),
+    );
+    _scheduleQueue = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _runSchedulePrayersList(
+    List<ScheduledPrayer> prayers, {
+    List<SpiritualReminderItem> spiritualReminders = const [],
+  }) async {
     await initialize();
-    await _notificationsPlugin.cancelAll();
+    try {
+      await _notificationsPlugin.cancelAll();
+    } catch (_) {}
     try {
       await _nativeAthanChannel.invokeMethod('cancelAllAlarms');
     } catch (_) {}
@@ -179,10 +322,18 @@ class NotificationService {
         }
       }
     }
+
+    for (final item in spiritualReminders) {
+      if (item.time.isAfter(now)) {
+        await _scheduleSpiritualNotification(item);
+      }
+    }
+
+    // استعادة الإشعار الثابت فوراً بعد cancelAll() لضمان عدم اختفائه أبداً
+    await refreshOngoingCountdown();
   }
 
   /// جدولة الأذان حصرياً عبر المنبه الأصلي لأندرويد AlarmManager.setAlarmClock + AthanService
-  /// (بدون إشعار مكرر من flutter_local_notifications حتى لا يشتغل الصوت مرتين ولا يعلق أبداً)
   Future<void> _scheduleSinglePrayer(ScheduledPrayer prayer) async {
     try {
       final nativeVoiceName = resolveNativeVoiceKey(
@@ -204,9 +355,6 @@ class NotificationService {
         'stopWithVolumeButtons': prayer.stopWithVolumeButtons,
         'stopWithShake': prayer.stopWithShake,
       });
-
-      debugPrint(
-          'Scheduled unified native Athan for ${prayer.prayerName} at ${prayer.time} (voice=$nativeVoiceName, mode=${prayer.athanMode})');
     } catch (e) {
       debugPrint('Error scheduling prayer ${prayer.prayerName}: $e');
     }
@@ -257,7 +405,35 @@ class NotificationService {
     } catch (_) {}
   }
 
-  /// تشغيل تجربة فورية للأذان عبر النظام الأصلي الموحد فقط (يقبل الإيقاف بأي زر فوراً)
+  Future<void> _scheduleSpiritualNotification(SpiritualReminderItem item) async {
+    try {
+      final tzTime = tz.TZDateTime.from(item.time, tz.local);
+
+      final androidDetails = AndroidNotificationDetails(
+        item.channelId,
+        item.channelName,
+        channelDescription: item.channelDescription,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+        playSound: true,
+        enableVibration: false,
+      );
+
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          item.id,
+          item.title,
+          item.body,
+          tzTime,
+          NotificationDetails(android: androidDetails),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+      } catch (_) {}
+    } catch (_) {}
+  }
+
   Future<bool> showInstantNotification({
     String prayerName = 'تجربة الأذان',
     String voiceName = 'athan_makkah',
@@ -285,7 +461,6 @@ class NotificationService {
     }
   }
 
-  /// تشغيل تجربة الأذان بعد عدة ثوانٍ مع قفل الشاشة عبر المنبه الأصلي الموحد فقط
   Future<bool> testAthanNotification({
     int delaySeconds = 5,
     String voiceName = 'athan_makkah',
@@ -314,7 +489,9 @@ class NotificationService {
   }
 
   Future<void> cancelAllNotifications() async {
-    await _notificationsPlugin.cancelAll();
+    try {
+      await _notificationsPlugin.cancelAll();
+    } catch (_) {}
     try {
       await _nativeAthanChannel.invokeMethod('cancelAllAlarms');
       await _nativeAthanChannel.invokeMethod('stopAthan');
@@ -347,5 +524,122 @@ class NotificationService {
     try {
       await _nativeAthanChannel.invokeMethod('restoreRingerMode');
     } catch (_) {}
+  }
+
+  /// تحديث جميع ويدجتات الشاشة الرئيسية والإشعار الثابت للعدّ التنازلي
+  Future<void> updateHomeWidget({
+    required String locationLabel,
+    required String hijriDate,
+    required String prayersJson,
+    bool? ongoingEnabled,
+  }) async {
+    try {
+      await _nativeAthanChannel.invokeMethod('updateWidgetData', {
+        'locationLabel': locationLabel,
+        'hijriDate': hijriDate,
+        'prayersJson': prayersJson,
+        'ongoingEnabled': ?ongoingEnabled,
+      });
+    } catch (e) {
+      debugPrint('Error updating home widget: $e');
+    }
+  }
+
+  Future<void> setOngoingCountdownEnabled(bool enabled) async {
+    try {
+      await _nativeAthanChannel.invokeMethod('setOngoingCountdownEnabled', {
+        'enabled': enabled,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> refreshOngoingCountdown() async {
+    try {
+      await _nativeAthanChannel.invokeMethod('refreshOngoingCountdown');
+    } catch (_) {}
+  }
+
+  Future<void> setTasbihVolumeCapture(bool enabled) async {
+    try {
+      await _nativeAthanChannel.invokeMethod('setTasbihVolumeCapture', {
+        'enabled': enabled,
+      });
+    } catch (_) {}
+  }
+
+  Future<bool> playPreviewAthan({
+    required String voiceName,
+    double volume = 1.0,
+  }) async {
+    try {
+      final res = await _nativeAthanChannel.invokeMethod<bool>(
+        'playPreviewAthan',
+        {
+          'voiceName': voiceName,
+          'volume': volume.clamp(0.05, 1.0),
+        },
+      );
+      return res ?? false;
+    } catch (e) {
+      debugPrint('Error playPreviewAthan: $e');
+      return false;
+    }
+  }
+
+  Future<void> stopPreviewAthan() async {
+    try {
+      await _nativeAthanChannel.invokeMethod('stopPreviewAthan');
+    } catch (_) {}
+  }
+
+  Future<String?> getUpdateCacheDir() async {
+    try {
+      return await _nativeAthanChannel.invokeMethod<String>('getUpdateCacheDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> getShareCacheDir() async {
+    try {
+      return await _nativeAthanChannel.invokeMethod<String>('getShareCacheDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> cleanupUpdateApks() async {
+    try {
+      await _nativeAthanChannel.invokeMethod('cleanupUpdateApks');
+    } catch (_) {}
+  }
+
+  Future<bool> canRequestPackageInstalls() async {
+    try {
+      final res = await _nativeAthanChannel
+          .invokeMethod<bool>('canRequestPackageInstalls');
+      return res ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> openInstallPermissionSettings() async {
+    try {
+      await _nativeAthanChannel.invokeMethod('openInstallPermissionSettings');
+    } catch (_) {}
+  }
+
+  Future<String> installApk(String filePath) async {
+    try {
+      final res = await _nativeAthanChannel.invokeMethod<String>(
+        'installApk',
+        {'filePath': filePath},
+      );
+      return res ?? 'ERROR:EMPTY_RESULT';
+    } catch (e) {
+      debugPrint('Error installApk: $e');
+      return 'ERROR:$e';
+    }
   }
 }

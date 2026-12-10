@@ -89,6 +89,21 @@ class AthanAlarmReceiver : BroadcastReceiver() {
             return
         }
 
+        // 3.5 تحديث ويدجتات الشاشة الرئيسية الثلاثة والإشعار الثابت تلقائياً عند تغيّر الصلاة
+        if (action == SalatiWidgetProvider.ACTION_WIDGET_REFRESH) {
+            SalatiWidgetProvider.updateAllWidgets(context)
+            SalatiFullPrayersWidgetProvider.updateAllWidgets(context)
+            SalatiDhikrWidgetProvider.updateAllWidgets(context, advance = true)
+            OngoingPrayerNotificationHelper.refresh(context)
+            return
+        }
+
+        // 3.6 استعادة الإشعار الثابت بصمت إذا تم مسحه عبر زر "مسح الكل" على أندرويد 14+
+        if (action == OngoingPrayerNotificationHelper.ACTION_ONGOING_DISMISSED) {
+            OngoingPrayerNotificationHelper.handleDismissed(context)
+            return
+        }
+
         // 4. إطلاق أذان الصلاة
         if (action == "com.example.salati_app.ACTION_PRAYER_ATHAN") {
             val id = intent.getIntExtra("id", 0)
@@ -156,6 +171,12 @@ class AthanAlarmReceiver : BroadcastReceiver() {
             if (iqamaMinutes > 0) {
                 scheduleIqamaAlert(context, id, prayerName, iqamaMinutes, effectiveTimeMillis)
             }
+
+            // تحديث ويدجتات الشاشة الرئيسية الثلاثة والإشعار الثابت تلقائياً فور دخول وقت الصلاة
+            SalatiWidgetProvider.updateAllWidgets(context)
+            SalatiFullPrayersWidgetProvider.updateAllWidgets(context)
+            SalatiDhikrWidgetProvider.updateAllWidgets(context, advance = true)
+            OngoingPrayerNotificationHelper.refresh(context)
         }
     }
 
